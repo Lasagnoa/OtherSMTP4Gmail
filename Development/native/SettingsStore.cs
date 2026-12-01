@@ -8,6 +8,8 @@ using System.Text.RegularExpressions;
 using System.Threading;
 
 internal static partial class LocalSmtpHost {
+    static readonly string Root = AppDomain.CurrentDomain.BaseDirectory;
+    static readonly string SettingsPath = Path.Combine(Root, "LocalSmtpHost", "data", "smtp.ini");
     sealed class SettingsData {
         public string Raw;
         public string Revision;
@@ -23,7 +25,7 @@ internal static partial class LocalSmtpHost {
         using (var sha = SHA256.Create()) return Convert.ToBase64String(sha.ComputeHash(bytes));
     }
     static SettingsData LoadSettingsCore() {
-        byte[] bytes = File.ReadAllBytes(Path.Combine(Root, "smtp.ini"));
+        byte[] bytes = File.ReadAllBytes(SettingsPath);
         string raw = Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
         var accounts = ReadConfigs(raw);
         string orderValue = null, mailSendValue = null;
@@ -103,11 +105,19 @@ internal static partial class LocalSmtpHost {
             || line.Trim() == "; SMTP認証パスワードはWindowsの資格情報マネージャーに保存。ここは空欄。");
     }
     static void WriteIniAtomically(SettingsData old, string output) {
-        string destination = Path.Combine(Root,"smtp.ini"), temporary = Path.Combine(Root,"smtp.ini." + Guid.NewGuid().ToString("N") + ".tmp");
+        string temporary = SettingsPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try {
+            string data = Path.GetDirectoryName(SettingsPath);
+            foreach (string path in new[] { Path.GetDirectoryName(data), data, SettingsPath }) {
+                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("リンク先への書き込みを中止しました。" + path);
+            }
             File.WriteAllText(temporary, output, new UTF8Encoding(true));
-            if (Digest(File.ReadAllBytes(destination)) != old.Revision) throw new InvalidOperationException("設定が別の場所で変更されました。画面を開き直してください。");
-            File.Replace(temporary, destination, null);
+            if (Digest(File.ReadAllBytes(SettingsPath)) != old.Revision) throw new InvalidOperationException("設定が別の場所で変更されました。画面を開き直してください。");
+            File.Replace(temporary, SettingsPath, null);
+        } catch (Exception ex) {
+            if (!(ex is IOException) && !(ex is UnauthorizedAccessException)) throw;
+            throw new IOException("設定を保存できません。" + SettingsPath + " (" + ex.Message + ")", ex);
         } finally { try { if (File.Exists(temporary)) File.Delete(temporary); } catch { } }
     }
     static string MigrateIni(string raw, Dictionary<string,string> ids) {

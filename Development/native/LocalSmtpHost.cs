@@ -16,7 +16,6 @@ internal static partial class LocalSmtpHost {
     const int MaxFiles = 10;
     const int MaxFileBytes = 10 * 1024 * 1024;
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = MaxInput, RecursionLimit = 32 };
-    static readonly string Root = AppDomain.CurrentDomain.BaseDirectory;
 
     static void Main() {
         Dictionary<string, object> result;
@@ -176,7 +175,10 @@ internal static partial class LocalSmtpHost {
             try {
                 try { entered = mutex.WaitOne(0); } catch (AbandonedMutexException) { entered = true; }
                 if (!entered) throw new InvalidOperationException("別のメールを送信中です。");
-                string dir = Path.Combine(Path.GetTempPath(), "local-smtp-" + Guid.NewGuid().ToString("N"));
+                string temp = Environment.GetEnvironmentVariable("TEMP");
+                if (String.IsNullOrEmpty(temp) || !Path.IsPathRooted(temp) || Path.GetPathRoot(temp).Length < 3 || !Directory.Exists(temp))
+                    throw new InvalidOperationException("TEMP に指定された一時フォルダーを使用できません。" + temp);
+                string dir = Path.Combine(temp, "local-smtp-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(dir);
                 try {
                     string bodyPath = Path.Combine(dir, "body.txt"); File.WriteAllText(bodyPath, body, new UTF8Encoding(false));
@@ -209,7 +211,7 @@ internal static partial class LocalSmtpHost {
                     // two explicitly configured cases; never silently downgrade.
                     if (mode == "none" || (mode == "starttls" && cfg["username"].Length == 0))
                         return SendWithSystemSmtp(cfg, to, cc, bcc, subject, body, reply, refs, preparedFiles);
-                    var start = new ProcessStartInfo { FileName = smtp, Arguments = String.Join(" ", args.Select(Quote)), UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                    var start = new ProcessStartInfo { FileName = smtp, Arguments = String.Join(" ", args.Select(Quote)), WorkingDirectory = dir, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
                     start.EnvironmentVariables["SMTP_USER_PASS"] = cfg["password"];
                     using (var proc = new Process { StartInfo = start }) {
                         try { if (!proc.Start()) throw new Exception(); } catch { return Error("送信プログラムを起動できませんでした。", false); }
@@ -235,6 +237,7 @@ internal static partial class LocalSmtpHost {
                 if (reply.Length > 0) message.Headers.Add("In-Reply-To", reply);
                 if (refs.Length > 0) message.Headers.Add("References", refs);
                 foreach (var file in files) { var attachment = new Attachment(file.Key); attachment.Name = file.Value; attachment.NameEncoding = Encoding.UTF8; message.Attachments.Add(attachment); }
+                client.DeliveryMethod = SmtpDeliveryMethod.Network;
                 client.Timeout = 120000; client.EnableSsl = cfg["security"].ToLowerInvariant() == "starttls";
                 client.UseDefaultCredentials = false;
                 if (cfg["username"].Length > 0) client.Credentials = new NetworkCredential(cfg["username"], cfg["password"]);

@@ -4,5 +4,7 @@ smtp.ini.*
 native-host.json
 mailsend-go*.exe
 # ローカル検証と配布成果物
-tests/
-Release/
+/Development/tests/
+/Development/LocalSmtpHost.exe
+/Development/LocalSmtpHost/data/
+/Release/
