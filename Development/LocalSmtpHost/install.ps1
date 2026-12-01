@@ -15,22 +15,29 @@ if (Test-Path -LiteralPath $key) {
     $existing = (Get-Item -LiteralPath $key).GetValue('')
     if ($existing -and $existing -ne $manifest) {
         try {
+            $previousManifest = $existing
             try {
-                $oldManifest = Get-Content -LiteralPath $existing -Raw -Encoding UTF8 | ConvertFrom-Json
-                $manifestRoot = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($existing))
+                $manifestText = Get-Content -LiteralPath $previousManifest -Raw -Encoding UTF8
             } catch [System.Management.Automation.ItemNotFoundException] {
-                if ([IO.Path]::GetFileName($existing) -ne 'native-host.json') { throw }
-                $oldManifest = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
-                $manifestRoot = $data
+                if ([IO.Path]::GetFileName($existing) -ne 'native-host.json' -or [IO.Path]::GetPathRoot($existing).Length -lt 3) { throw }
+                $previousManifest = $null
+                if (Test-Path -LiteralPath $manifest -PathType Leaf) {
+                    $previousManifest = $manifest
+                    $manifestText = Get-Content -LiteralPath $previousManifest -Raw -Encoding UTF8
+                }
             }
-            $oldHost = [IO.Path]::GetFullPath([IO.Path]::Combine($manifestRoot, [string]$oldManifest.path))
-            $exeRoot = [IO.Path]::GetDirectoryName($oldHost)
-            if ($oldManifest.name -ne $hostName -or $oldManifest.type -ne 'stdio' -or
-                [IO.Path]::GetFileName($oldHost) -ne 'LocalSmtpHost.exe' -or
-                ($manifestRoot -ne $exeRoot -and $manifestRoot -ne (Join-Path $exeRoot 'LocalSmtpHost\data')) -or
-                $oldManifest.allowed_origins -notcontains "chrome-extension://$extensionId/") { throw '別のアプリの登録です。' }
-            $previousRoot = $exeRoot
-            $previousConfig = Join-Path $manifestRoot 'smtp.ini'
+            if ($previousManifest) {
+                $oldManifest = $manifestText | ConvertFrom-Json
+                $manifestRoot = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($previousManifest))
+                $oldHost = [IO.Path]::GetFullPath([IO.Path]::Combine($manifestRoot, [string]$oldManifest.path))
+                $exeRoot = [IO.Path]::GetDirectoryName($oldHost)
+                if ($oldManifest.name -ne $hostName -or $oldManifest.type -ne 'stdio' -or
+                    [IO.Path]::GetFileName($oldHost) -ne 'LocalSmtpHost.exe' -or
+                    ($manifestRoot -ne $exeRoot -and $manifestRoot -ne (Join-Path $exeRoot 'LocalSmtpHost\data')) -or
+                    $oldManifest.allowed_origins -notcontains "chrome-extension://$extensionId/") { throw '別のアプリの登録です。' }
+                $previousRoot = $exeRoot
+                $previousConfig = Join-Path $manifestRoot 'smtp.ini'
+            }
         } catch { throw '既存の連携先を確認できません。登録を変更せずに終了しました。' }
     }
 }
